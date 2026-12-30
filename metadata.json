@@ -1,0 +1,6 @@
+{
+  "name": "SomniaGuard Clinical — Hospital Insomnia Screening & Patient Triage System",
+  "description": "Clinical-grade insomnia risk screening, autonomic vitals assessment, and patient triage logging system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
