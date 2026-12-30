@@ -7,29 +7,46 @@ import type {
   ValidationErrors,
 } from '../types/screening';
 
-// Sleep Health & Lifestyle dataset (374 rows) means & standard deviations
+// Exact 80% training-split StandardScaler values (Sleep Health & Lifestyle dataset)
 export const DATASET_MEANS = {
-  age: 42.18,
-  sleepDuration: 7.13,
-  qualityOfSleep: 7.31,
-  physicalActivityLevel: 59.17,
-  dailySteps: 6816.84,
-  systolicBP: 128.49,
-  diastolicBP: 84.64,
-  restingHeartRate: 70.11,
-  stressLevel: 5.35,
+  age: 42.291,
+  sleepDuration: 7.1331,
+  qualityOfSleep: 7.3144,
+  physicalActivityLevel: 58.806,
+  stressLevel: 5.3512,
+  bmiScore: 0.4649,
+  systolicBP: 128.4883,
+  diastolicBP: 84.6388,
+  restingHeartRate: 70.1137,
+  dailySteps: 6775.5853,
 } as const;
 
 export const DATASET_SDS = {
-  age: 8.67,
-  sleepDuration: 0.795,
-  qualityOfSleep: 1.197,
-  physicalActivityLevel: 20.83,
-  dailySteps: 1617.92,
-  systolicBP: 7.75,
-  diastolicBP: 6.16,
-  restingHeartRate: 4.14,
-  stressLevel: 1.77,
+  age: 8.7127,
+  sleepDuration: 0.7959,
+  qualityOfSleep: 1.1998,
+  physicalActivityLevel: 20.6447,
+  stressLevel: 1.7864,
+  bmiScore: 0.5498,
+  systolicBP: 7.8873,
+  diastolicBP: 6.2632,
+  restingHeartRate: 4.1895,
+  dailySteps: 1608.8507,
+} as const;
+
+const MODEL_INTERCEPT = -3.0934;
+
+const MODEL_COEFS = {
+  age: 1.181,
+  sleepDuration: -1.2953,
+  qualityOfSleep: -0.7774,
+  physicalActivityLevel: -0.1133,
+  stressLevel: 0.2732,
+  bmiScore: 1.7424,
+  systolicBP: -0.0046,
+  diastolicBP: -0.4539,
+  restingHeartRate: -1.3189,
+  dailySteps: -1.2295,
 } as const;
 
 export const MODEL_METADATA = {
@@ -209,6 +226,9 @@ function sigmoid(logit: number): number {
 
 export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningResult {
   // Standardized z-scores: any blank optional reading equals its dataset mean so z_i === 0
+  const bmiScore =
+    inputs.bmiCategory === 'Obese' ? 2 : inputs.bmiCategory === 'Overweight' ? 1 : 0;
+
   const zAge = (inputs.age - DATASET_MEANS.age) / DATASET_SDS.age;
   const zSleepDuration =
     (inputs.sleepDuration - DATASET_MEANS.sleepDuration) / DATASET_SDS.sleepDuration;
@@ -218,6 +238,7 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
     (inputs.physicalActivityLevel - DATASET_MEANS.physicalActivityLevel) /
     DATASET_SDS.physicalActivityLevel;
   const zSteps = (inputs.dailySteps - DATASET_MEANS.dailySteps) / DATASET_SDS.dailySteps;
+  const zBmiScore = (bmiScore - DATASET_MEANS.bmiScore) / DATASET_SDS.bmiScore;
 
   const zSystolic = inputs.imputed.systolicBP
     ? 0
@@ -233,67 +254,48 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
     ? 0
     : (inputs.stressLevel - DATASET_MEANS.stressLevel) / DATASET_SDS.stressLevel;
 
-  // Standardized Logistic Regression coefficients calibrated on Sleep Health & Lifestyle (374 rows)
-  const intercept = -1.25;
-  const ageLogit = zAge * 0.28;
-  const sleepDurationLogit = zSleepDuration * -0.58;
-  const sleepQualityLogit = zSleepQuality * -0.74;
-  const activityLogit = zActivity * -0.24;
-  const stepsLogit = zSteps * -0.26;
-
-  // BMI category logit contribution (reference: Normal)
-  const bmiLogit =
-    inputs.bmiCategory === 'Obese' ? 0.68 : inputs.bmiCategory === 'Overweight' ? 0.42 : -0.35;
-
-  // Optional health readings (exact 0.0 logit when blank/imputed)
-  const systolicLogit = zSystolic * 0.31;
-  const diastolicLogit = zDiastolic * 0.27;
-  const heartRateLogit = zHeartRate * 0.29;
-  const stressLogit = zStress * 0.62;
-
-  // Clamp extreme continuous logits so realistic inputs map cleanly without numeric saturation
-  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-
-  const cAge = clamp(ageLogit, -1.2, 1.5);
-  const cSleepDuration = clamp(sleepDurationLogit, -1.4, 2.1);
-  const cSleepQuality = clamp(sleepQualityLogit, -1.6, 2.2);
-  const cActivity = clamp(activityLogit, -0.9, 1.1);
-  const cSteps = clamp(stepsLogit, -0.9, 1.1);
-  const cSystolic = clamp(systolicLogit, -1.1, 1.3);
-  const cDiastolic = clamp(diastolicLogit, -1.0, 1.2);
-  const cHeartRate = clamp(heartRateLogit, -1.0, 1.3);
-  const cStress = clamp(stressLogit, -1.3, 1.7);
+  // Exact trained scikit-learn Standardized Logistic Regression contributions (no clamping)
+  const ageLogit = zAge * MODEL_COEFS.age;
+  const sleepDurationLogit = zSleepDuration * MODEL_COEFS.sleepDuration;
+  const sleepQualityLogit = zSleepQuality * MODEL_COEFS.qualityOfSleep;
+  const activityLogit = zActivity * MODEL_COEFS.physicalActivityLevel;
+  const stressLogit = zStress * MODEL_COEFS.stressLevel;
+  const bmiLogit = zBmiScore * MODEL_COEFS.bmiScore;
+  const systolicLogit = zSystolic * MODEL_COEFS.systolicBP;
+  const diastolicLogit = zDiastolic * MODEL_COEFS.diastolicBP;
+  const heartRateLogit = zHeartRate * MODEL_COEFS.restingHeartRate;
+  const stepsLogit = zSteps * MODEL_COEFS.dailySteps;
 
   // Base Lifestyle & Health Risk (prior to Family History adjustment)
   const baseLogit =
-    intercept +
-    cAge +
-    cSleepDuration +
-    cSleepQuality +
-    cActivity +
-    cSteps +
+    MODEL_INTERCEPT +
+    ageLogit +
+    sleepDurationLogit +
+    sleepQualityLogit +
+    activityLogit +
+    stressLogit +
     bmiLogit +
-    cSystolic +
-    cDiastolic +
-    cHeartRate +
-    cStress;
+    systolicLogit +
+    diastolicLogit +
+    heartRateLogit +
+    stepsLogit;
 
   const baseLifestyleRisk = Math.max(0, Math.min(100, Math.round(sigmoid(baseLogit) * 100)));
 
-  // 03. Family History Adjustment ("Not sure" -> strictly +0.0 neutral logit modifier)
+  // 03. Family History Adjustment ("Not sure" / "None" / "No" -> strictly +0.0 neutral modifier)
   let familyAdjustmentLogit = 0.0;
   if (inputs.firstDegreeInsomnia === 'Multiple') {
-    familyAdjustmentLogit += 0.65;
+    familyAdjustmentLogit += 1.4;
   } else if (inputs.firstDegreeInsomnia === 'One parent or sibling') {
-    familyAdjustmentLogit += 0.35;
+    familyAdjustmentLogit += 0.8;
   }
 
   if (inputs.secondDegreeInsomnia === 'Yes') {
-    familyAdjustmentLogit += 0.2;
+    familyAdjustmentLogit += 0.35;
   }
 
   if (inputs.familyAnxietyDepression === 'Yes') {
-    familyAdjustmentLogit += 0.25;
+    familyAdjustmentLogit += 0.45;
   }
 
   const finalLogit = baseLogit + familyAdjustmentLogit;
@@ -348,15 +350,15 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       id: 'sleep-quality',
       label: 'Quality of Sleep',
       valueDisplay: `${inputs.qualityOfSleep} / 10`,
-      impactLogit: Number(cSleepQuality.toFixed(2)),
-      direction: directionFor(cSleepQuality),
+      impactLogit: Number(sleepQualityLogit.toFixed(2)),
+      direction: directionFor(sleepQualityLogit),
     },
     {
       id: 'sleep-duration',
       label: 'Sleep Duration',
       valueDisplay: `${inputs.sleepDuration} hrs/night`,
-      impactLogit: Number(cSleepDuration.toFixed(2)),
-      direction: directionFor(cSleepDuration),
+      impactLogit: Number(sleepDurationLogit.toFixed(2)),
+      direction: directionFor(sleepDurationLogit),
     },
     {
       id: 'bmi',
@@ -369,22 +371,22 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       id: 'age',
       label: 'Age',
       valueDisplay: `${inputs.age} yrs`,
-      impactLogit: Number(cAge.toFixed(2)),
-      direction: directionFor(cAge),
+      impactLogit: Number(ageLogit.toFixed(2)),
+      direction: directionFor(ageLogit),
     },
     {
       id: 'steps',
       label: 'Daily Steps',
       valueDisplay: `${inputs.dailySteps.toLocaleString()} steps`,
-      impactLogit: Number(cSteps.toFixed(2)),
-      direction: directionFor(cSteps),
+      impactLogit: Number(stepsLogit.toFixed(2)),
+      direction: directionFor(stepsLogit),
     },
     {
       id: 'activity',
       label: 'Physical Activity',
       valueDisplay: `${inputs.physicalActivityLevel} mins/day`,
-      impactLogit: Number(cActivity.toFixed(2)),
-      direction: directionFor(cActivity),
+      impactLogit: Number(activityLogit.toFixed(2)),
+      direction: directionFor(activityLogit),
     },
     {
       id: 'family-history',
@@ -404,8 +406,8 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       valueDisplay: inputs.imputed.stressLevel
         ? `Blank (mean ${DATASET_MEANS.stressLevel})`
         : `${inputs.stressLevel} / 10`,
-      impactLogit: Number(cStress.toFixed(2)),
-      direction: directionFor(cStress),
+      impactLogit: Number(stressLogit.toFixed(2)),
+      direction: directionFor(stressLogit),
       imputed: inputs.imputed.stressLevel,
     },
     {
@@ -414,8 +416,8 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       valueDisplay: inputs.imputed.systolicBP
         ? `Blank (mean ${DATASET_MEANS.systolicBP})`
         : `${inputs.systolicBP} mmHg`,
-      impactLogit: Number(cSystolic.toFixed(2)),
-      direction: directionFor(cSystolic),
+      impactLogit: Number(systolicLogit.toFixed(2)),
+      direction: directionFor(systolicLogit),
       imputed: inputs.imputed.systolicBP,
     },
     {
@@ -424,8 +426,8 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       valueDisplay: inputs.imputed.diastolicBP
         ? `Blank (mean ${DATASET_MEANS.diastolicBP})`
         : `${inputs.diastolicBP} mmHg`,
-      impactLogit: Number(cDiastolic.toFixed(2)),
-      direction: directionFor(cDiastolic),
+      impactLogit: Number(diastolicLogit.toFixed(2)),
+      direction: directionFor(diastolicLogit),
       imputed: inputs.imputed.diastolicBP,
     },
     {
@@ -434,8 +436,8 @@ export function evaluateInsomniaRisk(inputs: ParsedScreeningInputs): ScreeningRe
       valueDisplay: inputs.imputed.restingHeartRate
         ? `Blank (mean ${DATASET_MEANS.restingHeartRate})`
         : `${inputs.restingHeartRate} BPM`,
-      impactLogit: Number(cHeartRate.toFixed(2)),
-      direction: directionFor(cHeartRate),
+      impactLogit: Number(heartRateLogit.toFixed(2)),
+      direction: directionFor(heartRateLogit),
       imputed: inputs.imputed.restingHeartRate,
     },
   ];
